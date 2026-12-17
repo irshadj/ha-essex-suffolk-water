@@ -23,6 +23,7 @@ from itertools import chain
 from typing import TYPE_CHECKING
 
 from eswater import (
+    Account,
     ESWaterClient,
     ESWaterError,
     Granularity,
@@ -108,6 +109,7 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
             entry.data[CONF_PASSWORD],
         )
         self._authenticated = False
+        self.accounts: dict[str, Account] = {}
         # Serialises statistics writes so cumulative sums stay consistent
         # between the background backfill and regular incremental appends.
         self._stats_lock = asyncio.Lock()
@@ -161,6 +163,8 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
             # A failed automatic re-login may have cleared the client's auth.
             self._authenticated = False
             raise UpdateFailed(str(err)) from err
+
+        self.accounts = {account.account_id: account for account in accounts}
 
         if not self._backfill_scheduled:
             self._backfill_scheduled = True

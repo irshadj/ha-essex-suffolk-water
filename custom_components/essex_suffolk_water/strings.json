@@ -36,10 +36,54 @@
   },
   "entity": {
     "sensor": {
-      "daily_consumption": { "name": "Daily consumption" },
-      "daily_cost": { "name": "Daily cost" },
-      "last_reading": { "name": "Last reading" },
-      "meter_last_read": { "name": "Meter reading" }
+      "daily_consumption": {
+        "name": "Daily consumption"
+      },
+      "daily_cost": {
+        "name": "Daily cost"
+      },
+      "last_reading": {
+        "name": "Last reading"
+      },
+      "meter_last_read": {
+        "name": "Meter reading"
+      },
+      "meter_read_date": {
+        "name": "Meter reading date"
+      },
+      "meter_last_actual_read": {
+        "name": "Last actual meter reading"
+      },
+      "smart_status": {
+        "name": "Smart meter status"
+      },
+      "smart_status_date": {
+        "name": "Smart meter status date"
+      },
+      "balance": {
+        "name": "Account balance"
+      },
+      "last_bill_amount": {
+        "name": "Last bill amount"
+      },
+      "outstanding_instalment_amount": {
+        "name": "Outstanding instalment amount"
+      },
+      "next_instalment_amount": {
+        "name": "Next instalment amount"
+      },
+      "last_bill_period_start": {
+        "name": "Last bill period start"
+      },
+      "last_bill_period_end": {
+        "name": "Last bill period end"
+      },
+      "next_bill_due_date": {
+        "name": "Next bill due date"
+      },
+      "next_instalment_date": {
+        "name": "Next instalment date"
+      }
     }
   }
 }

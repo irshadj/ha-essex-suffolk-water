@@ -136,3 +136,26 @@ async def test_failed_setup_closes_private_session(
         await hass.async_block_till_done()
     session = factory.call_args.args[0]
     assert session.closed
+
+
+async def test_account_sensors_and_meter_metadata(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: AsyncMock,
+    mock_stats: dict[str, MagicMock],
+) -> None:
+    """Account sensors and meter readings are independently available."""
+    account = mock_client.get_accounts.return_value[0]
+    account.balance = -12.5
+    account.last_bill_amount = 123.45
+    account.next_instalment_amount = 0.0
+    account.meters[0].last_actual_read = 100.0
+    account.meters[0].smart_status = "COMM"
+    await _setup(hass, mock_config_entry, mock_client)
+    assert hass.states.get("sensor.esw_account_account_balance").state == "-12.5"
+    assert hass.states.get("sensor.esw_account_last_bill_amount").state == "123.45"
+    assert float(hass.states.get("sensor.esw_account_next_instalment_amount").state) == 0
+    assert hass.states.get("sensor.esw_account_next_instalment_date").state == STATE_UNAVAILABLE
+    actual_read = hass.states.get("sensor.esw_meter_testmeter01_last_actual_meter_reading")
+    assert actual_read is not None and float(actual_read.state) == 100
+    assert hass.states.get("sensor.esw_meter_testmeter01_smart_meter_status").state == "COMM"

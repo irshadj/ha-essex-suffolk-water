@@ -19,6 +19,12 @@ ESW online-account portal API.
 > break at any time. Not affiliated with or endorsed by Essex & Suffolk Water.
 > For personal use with your own account.
 
+## Fork additions (0.1.11)
+
+This development version adds a separate account device with read-only balance, last bill amount and billing period, next bill due date, outstanding instalment amount, and next instalment amount and date. Meter devices also expose the supplier's meter read date, last actual register reading, smart meter status and status date. Fields not supplied by the portal remain unavailable. No payments or account changes are made.
+
+The existing usage and cost statistics retain their identifiers. A pinned archive of the companion `irshadj/python-eswater` fork supplies the additional fields. The Marketplace badge below refers to the original integration, not this development branch.
+
 ## Features
 
 - 📊 **Long-term statistics** — hourly water usage (litres) and cost (GBP)

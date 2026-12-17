@@ -5,18 +5,18 @@
     "recorder"
   ],
   "codeowners": [
-    "@mikezs"
+    "@irshadj"
   ],
   "config_flow": true,
-  "documentation": "https://github.com/mikezs/ha-essex-suffolk-water",
+  "documentation": "https://github.com/irshadj/ha-essex-suffolk-water",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/mikezs/ha-essex-suffolk-water/issues",
+  "issue_tracker": "https://github.com/irshadj/ha-essex-suffolk-water/issues",
   "loggers": [
     "eswater"
   ],
   "requirements": [
-    "eswater==0.1.5"
+    "eswater @ https://github.com/irshadj/python-eswater/archive/297cdc8151942cc93012c32f4e64f832c268067b.zip"
   ],
-  "version": "0.1.10"
+  "version": "0.1.11"
 }
