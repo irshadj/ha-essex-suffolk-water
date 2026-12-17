@@ -19,6 +19,14 @@ ESW online-account portal API.
 > break at any time. Not affiliated with or endorsed by Essex & Suffolk Water.
 > For personal use with your own account.
 
+## Fork additions (0.1.12)
+
+- The daily sensors show the latest available hourly-derived day rather than becoming unavailable after four empty days. The usage data date, age in calendar days, and number of reported hours identify stale or partial days. On reload the integration looks back up to 14 extra days when recent data is empty.
+- Latest-day actual and estimated consumption are separate sensors, with a quality label (actual, estimated, mixed or unknown). The portal marks type 0 as estimated, type 1 as normal. Existing combined historical statistics are not rewritten.
+- Payment schedule, bill history and payment history sensors use the supplier's read-only endpoints. Their states are entry counts and the entries attribute contains the dates and amounts. Transaction history is limited to the last three years; cancelled transactions and adjustments retain their supplier codes. Payment history uses the display sign convention from the supplier portal.
+- Supplier leak and high consumption alert binary sensors are refreshed every six hours alongside the financial history. Unknown or failed responses are unavailable, not false. These are supplier alerts, not live leak monitoring.
+- History backfill reuses recent usage results and fetches days in bounded concurrent batches. If the normal update finds new data after a longer gap, it attempts to retrieve the missing days before appending. Existing statistic IDs are unchanged. Estimates already stored by earlier versions are not automatically corrected.
+
 ## Fork additions (0.1.11)
 
 This development version adds a separate account device with read-only balance, last bill amount and billing period, next bill due date, outstanding instalment amount, and next instalment amount and date. Meter devices also expose the supplier's meter read date, last actual register reading, smart meter status and status date. Fields not supplied by the portal remain unavailable. No payments or account changes are made.

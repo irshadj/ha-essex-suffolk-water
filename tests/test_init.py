@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from custom_components.essex_suffolk_water.const import DOMAIN
-from eswater import InvalidAuth, ServiceUnavailable
+from eswater import (
+    AccountTransaction,
+    InvalidAuth,
+    MeterAlerts,
+    PaymentInstalment,
+    ServiceUnavailable,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -23,9 +30,7 @@ LAST_READING = "sensor.esw_meter_testmeter01_last_reading"
 METER_READ = "sensor.esw_meter_testmeter01_meter_reading"
 
 
-async def _setup(
-    hass: HomeAssistant, entry: MockConfigEntry, client: AsyncMock
-) -> None:
+async def _setup(hass: HomeAssistant, entry: MockConfigEntry, client: AsyncMock) -> None:
     entry.add_to_hass(hass)
     with patch(
         "custom_components.essex_suffolk_water.coordinator.ESWaterClient",
@@ -159,3 +164,33 @@ async def test_account_sensors_and_meter_metadata(
     actual_read = hass.states.get("sensor.esw_meter_testmeter01_last_actual_meter_reading")
     assert actual_read is not None and float(actual_read.state) == 100
     assert hass.states.get("sensor.esw_meter_testmeter01_smart_meter_status").state == "COMM"
+
+
+async def test_phase2_entities(hass, mock_config_entry, mock_client, mock_stats):
+    account = mock_client.get_accounts.return_value[0]
+    account.start_date = datetime(2026, 1, 1)
+    mock_client.get_payment_plan.return_value = [
+        PaymentInstalment(datetime(2026, 8, 8), 54.0, 54.0)
+    ]
+    mock_client.get_transactions.return_value = [
+        AccountTransaction(datetime(2026, 6, 23), 335.6, 1, None),
+        AccountTransaction(datetime(2026, 7, 8), -54, 2, "Direct Debit"),
+    ]
+    mock_client.get_meter_alerts.return_value = MeterAlerts((1,))
+    await _setup(hass, mock_config_entry, mock_client)
+    plan = hass.states.get("sensor.esw_account_payment_schedule")
+    assert plan.state == "1"
+    assert plan.attributes["entries"][0]["amount_due"] == 54
+    bill = hass.states.get("sensor.esw_account_bill_history")
+    assert bill.state == "1"
+    assert bill.attributes["entries"][0]["amount"] == 335.6
+    payment = hass.states.get("sensor.esw_account_payment_history")
+    assert payment.state == "1"
+    assert payment.attributes["entries"][0]["amount"] == 54
+    assert hass.states.get("binary_sensor.esw_meter_testmeter01_supplier_leak_alert").state == "off"
+    assert (
+        hass.states.get("binary_sensor.esw_meter_testmeter01_supplier_high_consumption_alert").state
+        == "on"
+    )
+    assert hass.states.get("sensor.esw_meter_testmeter01_usage_data_date").state == "2026-07-15"
+    assert hass.states.get("sensor.esw_meter_testmeter01_usage_reading_quality").state == "actual"

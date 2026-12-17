@@ -15,21 +15,25 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import chain
 from typing import TYPE_CHECKING
 
 from eswater import (
     Account,
+    AccountTransaction,
     ESWaterClient,
     ESWaterError,
     Granularity,
     InvalidAuth,
     Meter,
+    MeterAlerts,
     NotAuthenticated,
+    PaymentInstalment,
     UsageReading,
 )
 from homeassistant.components.recorder.models import (
@@ -83,6 +87,12 @@ class MeterData:
     daily_consumption: float | None
     daily_cost: float | None
     last_reading: datetime | None
+    usage_date: date | None = None
+    data_age_days: int | None = None
+    reading_quality: str | None = None
+    actual_litres: float | None = None
+    estimated_litres: float | None = None
+    hours_reported: int | None = None
 
 
 class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
@@ -110,6 +120,13 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
         )
         self._authenticated = False
         self.accounts: dict[str, Account] = {}
+        self.payment_plans: dict[str, list[PaymentInstalment] | None] = {}
+        self.transactions: dict[str, list[AccountTransaction] | None] = {}
+        self.alerts: dict[str, MeterAlerts | None] = {}
+        self._last_optional_poll: float | None = None
+        self._last_usage: dict[str, MeterData] = {}
+        self._last_fallback: dict[str, date] = {}
+        self._recent_rows: dict[tuple[str, date], list[UsageReading]] = {}
         # Serialises statistics writes so cumulative sums stay consistent
         # between the background backfill and regular incremental appends.
         self._stats_lock = asyncio.Lock()
@@ -145,14 +162,55 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
             days = [recent_start + timedelta(days=n) for n in range(RECENT_DAYS + 1)]
 
             data: dict[str, MeterData] = {}
+            self._recent_rows.clear()
             for meter in meters:
                 # The few recent days are requested concurrently, a few at a time,
                 # instead of RECENT_DAYS + 1 sequential portal round trips.
                 per_day = await self._fetch_days(meter, days)
                 readings = sorted(chain.from_iterable(per_day), key=lambda r: r.timestamp)
-                data[meter.serial] = self._summarise(meter, readings)
+                for day, rows in zip(days, per_day, strict=True):
+                    self._recent_rows[(meter.serial, day)] = rows
+                snapshot = self._summarise(meter, readings)
+                previous = self._last_usage.get(meter.serial)
+                if (
+                    snapshot.usage_date is None
+                    and previous is None
+                    and self._last_fallback.get(meter.serial) != end_day
+                ):
+                    self._last_fallback[meter.serial] = end_day
+                    for offset in range(1, 15):
+                        day = recent_start - timedelta(days=offset)
+                        if meter.installed_date and day < meter.installed_date.date():
+                            break
+                        rows = await self._fetch_day(meter, day)
+                        self._recent_rows[(meter.serial, day)] = rows
+                        if rows:
+                            snapshot = self._summarise(meter, rows)
+                            break
+                if previous and (
+                    snapshot.usage_date is None
+                    or (
+                        previous.usage_date is not None
+                        and previous.usage_date > snapshot.usage_date
+                    )
+                ):
+                    snapshot = replace(
+                        previous,
+                        meter=meter,
+                        data_age_days=(self._today() - previous.usage_date).days
+                        if previous.usage_date
+                        else None,
+                    )
+                if snapshot.usage_date is not None:
+                    self._last_usage[meter.serial] = snapshot
+                data[meter.serial] = snapshot
                 if self._history_ready:
                     async with self._stats_lock:
+                        _, last_ts = await self._resume_point(self._statistic_id(meter, "usage"))
+                        if readings and last_ts is not None:
+                            start = self._start_day(last_ts, meter, end_day)
+                            if start < recent_start:
+                                readings = await self._fetch_hourly(meter, start, end_day)
                         await self._insert_statistics(meter, readings)
         except (InvalidAuth, NotAuthenticated) as err:
             # Force a fresh login next cycle and hand off to the reauth flow.
@@ -165,6 +223,7 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
             raise UpdateFailed(str(err)) from err
 
         self.accounts = {account.account_id: account for account in accounts}
+        await self._refresh_optional(accounts)
 
         if not self._backfill_scheduled:
             self._backfill_scheduled = True
@@ -175,6 +234,40 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
             )
 
         return data
+
+    async def _refresh_optional(self, accounts: list[Account]) -> None:
+        """Refresh account information at most every six hours, without blocking usage on error."""
+        now = time.monotonic()
+        if self._last_optional_poll is not None and now - self._last_optional_poll < 21600:
+            return
+        self._last_optional_poll = now
+        today = self._today()
+        for account in accounts:
+            try:
+                self.payment_plans[account.account_id] = await self.client.get_payment_plan(
+                    account.account_id
+                )
+            except ESWaterError:
+                self.payment_plans[account.account_id] = None
+                _LOGGER.debug("Payment plan not available.")
+            try:
+                self.transactions[account.account_id] = await self.client.get_transactions(
+                    account.account_id, today - timedelta(days=1095), today
+                )
+            except ESWaterError:
+                self.transactions[account.account_id] = None
+                _LOGGER.debug("Transaction history not available.")
+            for meter in account.meters:
+                if account.start_date is None:
+                    self.alerts[meter.serial] = None
+                    continue
+                try:
+                    self.alerts[meter.serial] = await self.client.get_meter_alerts(
+                        meter, account.start_date
+                    )
+                except ESWaterError:
+                    self.alerts[meter.serial] = None
+                    _LOGGER.debug("Supplier smart meter alerts not available.")
 
     # -- live sensor snapshot -------------------------------------------------
 
@@ -187,9 +280,11 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
         cost: dict[date, float] = defaultdict(float)
         has_cost: set[date] = set()
         latest: datetime | None = None
+        by_day: dict[date, list[UsageReading]] = defaultdict(list)
         for reading, start in self._hour_starts(readings):
             ts = (start.astimezone(UTC) + timedelta(hours=1)).astimezone(TIMEZONE)
             day = start.date()
+            by_day[day].append(reading)
             litres[day] += reading.consumption_litres
             if reading.cost is not None:
                 cost[day] += reading.cost
@@ -198,11 +293,32 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
                 latest = ts
 
         last_day = max(litres)
+        day_rows = by_day[last_day]
+        types = {r.reading_type for r in day_rows}
+        quality = (
+            "unknown"
+            if not types <= {0, 1}
+            else "mixed"
+            if types == {0, 1}
+            else "estimated"
+            if types == {0}
+            else "actual"
+        )
         return MeterData(
             meter=meter,
             daily_consumption=litres[last_day],
             daily_cost=cost[last_day] if last_day in has_cost else None,
             last_reading=latest,
+            usage_date=last_day,
+            data_age_days=max(0, (self._today() - last_day).days),
+            reading_quality=quality,
+            actual_litres=sum(r.consumption_litres for r in day_rows if r.reading_type == 1)
+            if types <= {0, 1}
+            else None,
+            estimated_litres=sum(r.consumption_litres for r in day_rows if r.reading_type == 0)
+            if types <= {0, 1}
+            else None,
+            hours_reported=len(day_rows),
         )
 
     # -- statistics -----------------------------------------------------------
@@ -230,9 +346,7 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
         else:
             self._history_ready = True
 
-    async def _insert_statistics(
-        self, meter: Meter, readings: list[UsageReading]
-    ) -> None:
+    async def _insert_statistics(self, meter: Meter, readings: list[UsageReading]) -> None:
         """Append usage and cost statistics for the given readings (resume-aware)."""
         if not readings:
             return
@@ -256,25 +370,17 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
                         sum=usage_sum,
                     )
                 )
-            if reading.cost is not None and (
-                cost_last_ts is None or start_epoch > cost_last_ts
-            ):
+            if reading.cost is not None and (cost_last_ts is None or start_epoch > cost_last_ts):
                 cost_sum += reading.cost
-                cost_stats.append(
-                    StatisticData(start=start, state=reading.cost, sum=cost_sum)
-                )
+                cost_stats.append(StatisticData(start=start, state=reading.cost, sum=cost_sum))
 
         if usage_stats:
-            _LOGGER.debug(
-                "Adding %d usage statistics to %s", len(usage_stats), _meter_ref(meter)
-            )
+            _LOGGER.debug("Adding %d usage statistics to %s", len(usage_stats), _meter_ref(meter))
             async_add_external_statistics(
                 self.hass, self._metadata(meter, usage_id, "usage"), usage_stats
             )
         if cost_stats:
-            _LOGGER.debug(
-                "Adding %d cost statistics to %s", len(cost_stats), _meter_ref(meter)
-            )
+            _LOGGER.debug("Adding %d cost statistics to %s", len(cost_stats), _meter_ref(meter))
             async_add_external_statistics(
                 self.hass, self._metadata(meter, cost_id, "cost"), cost_stats
             )
@@ -346,9 +452,23 @@ class EswDataUpdateCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
         readings: list[UsageReading] = []
         day = start_day
         while day <= end_day:
-            readings.extend(await self._fetch_day(meter, day))
-            await asyncio.sleep(BACKFILL_THROTTLE)
-            day += timedelta(days=1)
+            batch = [
+                day + timedelta(days=n)
+                for n in range(MAX_CONCURRENT_REQUESTS)
+                if day + timedelta(days=n) <= end_day
+            ]
+            cached = {
+                d: self._recent_rows[(meter.serial, d)]
+                for d in batch
+                if (meter.serial, d) in self._recent_rows
+            }
+            missing = [d for d in batch if d not in cached]
+            fetched = dict(zip(missing, await self._fetch_days(meter, missing), strict=True))
+            for d in batch:
+                readings.extend(fetched[d] if d in fetched else cached[d])
+            if missing:
+                await asyncio.sleep(BACKFILL_THROTTLE * len(missing))
+            day += timedelta(days=len(batch))
         readings.sort(key=lambda r: r.timestamp)
         return readings
 

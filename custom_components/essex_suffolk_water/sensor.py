@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Any
 
 from eswater import Account
 from homeassistant.components.sensor import (
@@ -67,6 +68,50 @@ SENSORS: tuple[EswSensorDescription, ...] = (
         available_fn=lambda d: d.last_reading is not None,
     ),
     EswSensorDescription(
+        key="usage_date",
+        translation_key="usage_date",
+        device_class=SensorDeviceClass.DATE,
+        value_fn=lambda d: d.usage_date,
+        available_fn=lambda d: d.usage_date is not None,
+    ),
+    EswSensorDescription(
+        key="data_age_days",
+        translation_key="data_age_days",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement="d",
+        value_fn=lambda d: d.data_age_days,
+        available_fn=lambda d: d.data_age_days is not None,
+    ),
+    EswSensorDescription(
+        key="reading_quality",
+        translation_key="reading_quality",
+        value_fn=lambda d: d.reading_quality,
+        available_fn=lambda d: d.reading_quality is not None,
+    ),
+    EswSensorDescription(
+        key="actual_litres",
+        translation_key="actual_litres",
+        device_class=SensorDeviceClass.WATER,
+        native_unit_of_measurement="L",
+        value_fn=lambda d: d.actual_litres,
+        available_fn=lambda d: d.actual_litres is not None,
+    ),
+    EswSensorDescription(
+        key="estimated_litres",
+        translation_key="estimated_litres",
+        device_class=SensorDeviceClass.WATER,
+        native_unit_of_measurement="L",
+        value_fn=lambda d: d.estimated_litres,
+        available_fn=lambda d: d.estimated_litres is not None,
+    ),
+    EswSensorDescription(
+        key="hours_reported",
+        translation_key="hours_reported",
+        native_unit_of_measurement="h",
+        value_fn=lambda d: d.hours_reported,
+        available_fn=lambda d: d.hours_reported is not None,
+    ),
+    EswSensorDescription(
         key="meter_last_read",
         translation_key="meter_last_read",
         device_class=SensorDeviceClass.WATER,
@@ -76,27 +121,31 @@ SENSORS: tuple[EswSensorDescription, ...] = (
         available_fn=lambda d: d.meter.last_read is not None,
     ),
     EswSensorDescription(
-        key="meter_read_date", translation_key="meter_read_date",
+        key="meter_read_date",
+        translation_key="meter_read_date",
         device_class=SensorDeviceClass.DATE,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: d.meter.last_read_date.date() if d.meter.last_read_date else None,
         available_fn=lambda d: d.meter.last_read_date is not None,
     ),
     EswSensorDescription(
-        key="meter_last_actual_read", translation_key="meter_last_actual_read",
+        key="meter_last_actual_read",
+        translation_key="meter_last_actual_read",
         device_class=SensorDeviceClass.WATER,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         value_fn=lambda d: d.meter.last_actual_read,
         available_fn=lambda d: d.meter.last_actual_read is not None,
     ),
     EswSensorDescription(
-        key="smart_status", translation_key="smart_status",
+        key="smart_status",
+        translation_key="smart_status",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: d.meter.smart_status,
         available_fn=lambda d: d.meter.smart_status is not None,
     ),
     EswSensorDescription(
-        key="smart_status_date", translation_key="smart_status_date",
+        key="smart_status_date",
+        translation_key="smart_status_date",
         device_class=SensorDeviceClass.DATE,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: d.meter.smart_status_date.date() if d.meter.smart_status_date else None,
@@ -145,29 +194,39 @@ ACCOUNT_SENSORS: tuple[EswAccountSensorDescription, ...] = (
         key="last_bill_period_start",
         translation_key="last_bill_period_start",
         device_class=SensorDeviceClass.DATE,
-        value_fn=lambda account: account.last_bill_period_start.date()
-        if account.last_bill_period_start is not None else None,
+        value_fn=lambda account: (
+            account.last_bill_period_start.date()
+            if account.last_bill_period_start is not None
+            else None
+        ),
     ),
     EswAccountSensorDescription(
         key="last_bill_period_end",
         translation_key="last_bill_period_end",
         device_class=SensorDeviceClass.DATE,
-        value_fn=lambda account: account.last_bill_period_end.date()
-        if account.last_bill_period_end is not None else None,
+        value_fn=lambda account: (
+            account.last_bill_period_end.date()
+            if account.last_bill_period_end is not None
+            else None
+        ),
     ),
     EswAccountSensorDescription(
         key="next_bill_due_date",
         translation_key="next_bill_due_date",
         device_class=SensorDeviceClass.DATE,
-        value_fn=lambda account: account.next_bill_due_date.date()
-        if account.next_bill_due_date is not None else None,
+        value_fn=lambda account: (
+            account.next_bill_due_date.date() if account.next_bill_due_date is not None else None
+        ),
     ),
     EswAccountSensorDescription(
         key="next_instalment_date",
         translation_key="next_instalment_date",
         device_class=SensorDeviceClass.DATE,
-        value_fn=lambda account: account.next_instalment_date.date()
-        if account.next_instalment_date is not None else None,
+        value_fn=lambda account: (
+            account.next_instalment_date.date()
+            if account.next_instalment_date is not None
+            else None
+        ),
     ),
 )
 
@@ -188,6 +247,12 @@ async def async_setup_entry(
         EswAccountSensor(coordinator, account_id, description)
         for account_id in coordinator.accounts
         for description in ACCOUNT_SENSORS
+    )
+
+    async_add_entities(
+        EswAccountHistorySensor(coordinator, account_id, key)
+        for account_id in coordinator.accounts
+        for key in ("payment_schedule", "bill_history", "payment_history")
     )
 
 
@@ -218,12 +283,7 @@ class EswSensor(EswMeterEntity, SensorEntity):
     def available(self) -> bool:
         """Extend base availability with the per-sensor predicate."""
         data = self.meter_data
-        return (
-            super().available
-            and data is not None
-            and self.entity_description.available_fn(data)
-        )
-
+        return super().available and data is not None and self.entity_description.available_fn(data)
 
 
 class EswAccountSensor(CoordinatorEntity[EswDataUpdateCoordinator], SensorEntity):
@@ -233,7 +293,9 @@ class EswAccountSensor(CoordinatorEntity[EswDataUpdateCoordinator], SensorEntity
     entity_description: EswAccountSensorDescription
 
     def __init__(
-        self, coordinator: EswDataUpdateCoordinator, account_id: str,
+        self,
+        coordinator: EswDataUpdateCoordinator,
+        account_id: str,
         description: EswAccountSensorDescription,
     ) -> None:
         super().__init__(coordinator)
@@ -255,3 +317,58 @@ class EswAccountSensor(CoordinatorEntity[EswDataUpdateCoordinator], SensorEntity
     @property
     def available(self) -> bool:
         return super().available and self.native_value is not None
+
+
+class EswAccountHistorySensor(EswAccountSensor):
+    """Bounded read-only history; state is row count and attributes contain rows."""
+
+    _unrecorded_attributes = frozenset({"entries"})
+
+    def __init__(self, coordinator: EswDataUpdateCoordinator, account_id: str, key: str) -> None:
+        super().__init__(
+            coordinator,
+            account_id,
+            EswAccountSensorDescription(
+                key=key,
+                translation_key=key,
+                value_fn=lambda account: None,
+            ),
+        )
+        self._key = key
+
+    def _rows(self) -> list[dict[str, Any]] | None:
+        if self._key == "payment_schedule":
+            plan = self.coordinator.payment_plans.get(self._account_id)
+            if plan is None:
+                return None
+            return [
+                {
+                    "date": item.due_date.date().isoformat(),
+                    "amount_due": item.amount_due,
+                    "amount_remaining": item.amount_remaining,
+                }
+                for item in sorted(plan, key=lambda item: item.due_date)
+            ]
+        history = self.coordinator.transactions.get(self._account_id)
+        if history is None:
+            return None
+        return [
+            {
+                "date": item.date.date().isoformat(),
+                "amount": item.amount if item.is_bill else -item.amount,
+                "transaction_type": item.transaction_type,
+                "description": item.description,
+            }
+            for item in sorted(history, key=lambda item: item.date, reverse=True)
+            if item.is_bill == (self._key == "bill_history")
+        ]
+
+    @property
+    def native_value(self) -> int | None:
+        rows = self._rows()
+        return len(rows) if rows is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        rows = self._rows()
+        return {"entries": rows} if rows is not None else {}

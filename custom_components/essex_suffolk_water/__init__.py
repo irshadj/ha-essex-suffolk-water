@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import EswDataUpdateCoordinator
 
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 type EswConfigEntry = ConfigEntry[EswDataUpdateCoordinator]
 

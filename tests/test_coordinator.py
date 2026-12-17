@@ -310,8 +310,8 @@ async def test_multi_meter_multi_account(
     client.authenticate = AsyncMock()
     client.get_accounts = AsyncMock(return_value=[acc1, acc2])
     client.get_usage = AsyncMock(
-        side_effect=lambda account_id, serial, start_date, granularity: (
-            make_day_readings(start_date)
+        side_effect=lambda account_id, serial, start_date, granularity: make_day_readings(
+            start_date
         )
     )
     coordinator = _build_coordinator(hass, mock_config_entry, client)
@@ -321,7 +321,8 @@ async def test_multi_meter_multi_account(
 
     assert set(data) == {"AAA111", "BBB222", "CCC333"}
     ids = {
-        meta["statistic_id"] for call in mock_stats["add_stats"].call_args_list
+        meta["statistic_id"]
+        for call in mock_stats["add_stats"].call_args_list
         for meta in [call.args[1]]
     }
     # Statistic ids namespace by account *and* serial, so nothing collides.
@@ -359,17 +360,13 @@ def test_start_day_resume_install_and_cap() -> None:
 
     # Resume point present -> continue from the stored hour's date.
     resume_ts = datetime(2026, 7, 10, 5, tzinfo=TIMEZONE).timestamp()
-    assert EswDataUpdateCoordinator._start_day(resume_ts, meter, end_day) == date(
-        2026, 7, 10
-    )
+    assert EswDataUpdateCoordinator._start_day(resume_ts, meter, end_day) == date(2026, 7, 10)
     # No resume point -> start from the meter's install date.
     assert EswDataUpdateCoordinator._start_day(None, meter, end_day) == INSTALLED.date()
     # Nothing to anchor on, or a very old install -> clamp to the max-days floor.
     bare = Meter(serial=SERIAL, account_id=ACCOUNT_ID, installed_date=None)
     assert EswDataUpdateCoordinator._start_day(None, bare, end_day) == floor
-    ancient = Meter(
-        serial=SERIAL, account_id=ACCOUNT_ID, installed_date=datetime(2000, 1, 1)
-    )
+    ancient = Meter(serial=SERIAL, account_id=ACCOUNT_ID, installed_date=datetime(2000, 1, 1))
     assert EswDataUpdateCoordinator._start_day(None, ancient, end_day) == floor
 
 
@@ -414,8 +411,8 @@ async def test_cost_none_writes_usage_only(
 ) -> None:
     """Readings with no cost still produce usage stats but no cost stats."""
     mock_client.get_usage = AsyncMock(
-        side_effect=lambda account_id, serial, start_date, granularity: (
-            make_day_readings(start_date, with_cost=False)
+        side_effect=lambda account_id, serial, start_date, granularity: make_day_readings(
+            start_date, with_cost=False
         )
     )
     coordinator = _build_coordinator(hass, mock_config_entry, mock_client)
@@ -426,9 +423,7 @@ async def test_cost_none_writes_usage_only(
     assert data[SERIAL].daily_cost is None
 
     await coordinator._async_backfill_history([meter])
-    ids = [
-        call.args[1]["statistic_id"] for call in mock_stats["add_stats"].call_args_list
-    ]
+    ids = [call.args[1]["statistic_id"] for call in mock_stats["add_stats"].call_args_list]
     assert any(i.endswith("_usage") for i in ids)
     assert not any(i.endswith("_cost") for i in ids)
 
@@ -482,3 +477,49 @@ async def test_debug_logs_hide_account_and_serial(
     assert "usage statistics to meter ...R01" in caplog.text
     assert ACCOUNT_ID not in caplog.text
     assert SERIAL.lower() not in caplog.text.lower()
+
+
+async def test_last_available_usage_is_retained(
+    hass, mock_config_entry, mock_client, mock_stats, meter
+):
+    meter.installed_date = datetime(2026, 7, 1)
+    mock_client.get_usage = AsyncMock(
+        side_effect=lambda a, b, day, g: (
+            make_day_readings(day) if day == datetime(2026, 7, 10) else []
+        )
+    )
+    coordinator = _build_coordinator(hass, mock_config_entry, mock_client)
+    first = (await coordinator._async_update_data())[SERIAL]
+    assert first.usage_date == date(2026, 7, 10)
+    assert first.data_age_days == 6
+    assert first.daily_consumption == 300
+    mock_client.get_usage.reset_mock()
+    second = (await coordinator._async_update_data())[SERIAL]
+    assert second.daily_consumption == 300
+    assert mock_client.get_usage.await_count == 4
+
+
+async def test_latest_quality_counts(hass, mock_config_entry, mock_client, meter, mock_stats):
+    coordinator = _build_coordinator(hass, mock_config_entry, mock_client)
+    rows = [
+        UsageReading(datetime(2026, 7, 15, 1), 10, 0.1, 1),
+        UsageReading(datetime(2026, 7, 15, 2), 20, 0.2, 0),
+    ]
+    snapshot = coordinator._summarise(meter, rows)
+    assert snapshot.reading_quality == "mixed"
+    assert snapshot.actual_litres == 10
+    assert snapshot.estimated_litres == 20
+    assert snapshot.hours_reported == 2
+    assert snapshot.data_age_days == 1
+
+
+async def test_optional_endpoint_failure_does_not_stop_usage(
+    hass, mock_config_entry, mock_client, mock_stats
+):
+    mock_client.get_payment_plan.side_effect = ApiError("Unavailable")
+    coordinator = _build_coordinator(hass, mock_config_entry, mock_client)
+    data = await coordinator._async_update_data()
+    assert data[SERIAL].daily_consumption == 300
+    assert coordinator.payment_plans[ACCOUNT_ID] is None
+    await coordinator._async_update_data()
+    assert mock_client.get_payment_plan.await_count == 1

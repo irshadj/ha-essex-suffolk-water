@@ -11,4 +11,4 @@ mypy>=2.4.1
 bandit>=1.9.4
 
 # The library under test (https://github.com/mikezs/python-eswater).
-eswater @ https://github.com/irshadj/python-eswater/archive/297cdc8151942cc93012c32f4e64f832c268067b.zip
+eswater @ https://github.com/irshadj/python-eswater/archive/371230de2de4dabcb0594bb2bdc224505f63271b.zip

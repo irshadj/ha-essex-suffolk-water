@@ -83,6 +83,41 @@
       },
       "next_instalment_date": {
         "name": "Next instalment date"
+      },
+      "usage_date": {
+        "name": "Usage data date"
+      },
+      "data_age_days": {
+        "name": "Usage data age"
+      },
+      "reading_quality": {
+        "name": "Usage reading quality"
+      },
+      "actual_litres": {
+        "name": "Latest day actual consumption"
+      },
+      "estimated_litres": {
+        "name": "Latest day estimated consumption"
+      },
+      "hours_reported": {
+        "name": "Latest day hours reported"
+      },
+      "payment_schedule": {
+        "name": "Payment schedule"
+      },
+      "bill_history": {
+        "name": "Bill history"
+      },
+      "payment_history": {
+        "name": "Payment history"
+      }
+    },
+    "binary_sensor": {
+      "leak_alert": {
+        "name": "Supplier leak alert"
+      },
+      "high_consumption_alert": {
+        "name": "Supplier high consumption alert"
       }
     }
   }

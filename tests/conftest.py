@@ -81,6 +81,8 @@ def mock_client(account: Account) -> AsyncMock:
     client = AsyncMock()
     client.authenticate = AsyncMock()
     client.get_accounts = AsyncMock(return_value=[account])
+    client.get_payment_plan = AsyncMock(return_value=[])
+    client.get_transactions = AsyncMock(return_value=[])
     client.get_latest_reading = AsyncMock(
         return_value=UsageReading(
             timestamp=datetime(2026, 7, 14),

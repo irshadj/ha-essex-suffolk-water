@@ -16,7 +16,7 @@
     "eswater"
   ],
   "requirements": [
-    "eswater @ https://github.com/irshadj/python-eswater/archive/297cdc8151942cc93012c32f4e64f832c268067b.zip"
+    "eswater @ https://github.com/irshadj/python-eswater/archive/371230de2de4dabcb0594bb2bdc224505f63271b.zip"
   ],
-  "version": "0.1.11"
+  "version": "0.1.12"
 }
